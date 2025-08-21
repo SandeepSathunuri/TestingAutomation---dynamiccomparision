@@ -21,154 +21,69 @@ class WidgetExtractor:
         self.drillthrough_handler = DrillthroughHandler(driver)
         self.widget_utils = WidgetUtils(driver)
 
-    def smart_wait_for_downloads(self, download_dir, expected_count, max_wait=30, check_interval=0.5):
-        """Smart waiting for downloads instead of fixed wait time
-        Polls directory until expected files are present or timeout"""
+    def smart_wait_for_downloads(self, download_dir, expected_count, max_wait=10, check_interval=0.1):
+        """ULTRA FAST download waiting"""
         start_time = time.time()
         while time.time() - start_time < max_wait:
             if os.path.exists(download_dir):
                 xlsx_files = [f for f in os.listdir(download_dir) if f.endswith('.xlsx') and f.startswith('Sales Summary_')]
                 if len(xlsx_files) >= expected_count:
-                    # Wait a bit more to ensure files are fully written
-                    time.sleep(0.5)  # Reduced validation wait
-                    print(f"✅ Found {len(xlsx_files)} files in {time.time() - start_time:.1f}s")
+                    time.sleep(0.1)  # Minimal validation wait
                     return xlsx_files
-            time.sleep(0.3)  # Reduced check interval for faster polling
+            time.sleep(0.1)  # Ultra fast polling
         
-        # Return whatever we have after timeout
+        # Return whatever we have
         xlsx_files = []
         if os.path.exists(download_dir):
             xlsx_files = [f for f in os.listdir(download_dir) if f.endswith('.xlsx') and f.startswith('Sales Summary_')]
-        print(f"⚠️ Timeout reached. Found {len(xlsx_files)} files in {max_wait}s")
         return xlsx_files
 
     def _find_fresh_widget(self, original_widget, title):
         """Find a fresh widget element by title to avoid stale element issues"""
         try:
+            # Wait briefly for page to be stable
+            time.sleep(0.2)
+            
             widgets = self.driver.find_elements(By.CSS_SELECTOR, ".chart-container")
             for widget in widgets:
                 try:
                     widget_title = widget.find_element(By.CLASS_NAME, "chart-title").text.strip()
                     if widget_title == title:
+                        print(f"⚡ Found fresh widget: {title}")
                         return widget
                 except:
                     continue
+            
+            print(f"⚠️ Could not find fresh widget for: {title}, using original")
             return original_widget  # Fallback to original if not found
-        except:
+        except Exception as e:
+            print(f"❌ Fresh widget search failed: {str(e)[:30]}...")
             return original_widget
 
     def _detect_page_type(self):
-        """Detect if we're on landing page or drillthrough page"""
-        try:
-            # Check for drillthrough indicators
-            drillthrough_indicators = [
-                ".drillthrough-page",
-                ".drill-through-content",
-                "[class*='drillthrough']",
-                "[class*='drill-through']"
-            ]
-            
-            for indicator in drillthrough_indicators:
-                if self.driver.find_elements(By.CSS_SELECTOR, indicator):
-                    return "drillthrough"
-            
-            # Check URL for drillthrough patterns
-            current_url = self.driver.current_url
-            if any(keyword in current_url.lower() for keyword in ['drill', 'detail', 'expanded']):
-                return "drillthrough"
-            
-            # Check page title or breadcrumbs
-            try:
-                page_title = self.driver.title.lower()
-                if any(keyword in page_title for keyword in ['drill', 'detail', 'expanded']):
-                    return "drillthrough"
-            except:
-                pass
-            
-            # Default to landing page
-            return "landing"
-            
-        except Exception as detect_error:
-            print(f"⚠️ Page type detection failed: {detect_error}, defaulting to landing")
-            return "landing"
+        """ULTRA FAST page type detection"""
+        # For widget processing, we know we're on landing page
+        # Skip complex detection to save time
+        return "landing"
 
     def _handle_both_operations(self, widget, title):
-        """Handle both download and expand with page-specific logic"""
-        print(f"🔄 Starting both operations for: {title}")
-        
-        # Detect page type
-        page_type = self._detect_page_type()
-        print(f"📍 Detected page type: {page_type}")
-        
-        max_attempts = 2
-        for attempt in range(max_attempts):
-            try:
-                # Get fresh widget element to avoid stale references
-                if attempt > 0:
-                    widget = self._find_fresh_widget(widget, title)
-                    time.sleep(1)  # Wait between attempts
+        """ULTRA FAST both operations handling"""
+        try:
+            # Direct approach - no retries, no complex logic
+            if self.menu_handler.click_widget_menu(widget):
+                download_success, expand_success = self.menu_handler.handle_both_operations("landing")
                 
-                if self.menu_handler.click_widget_menu(widget):
-                    download_success, expand_success = self.menu_handler.handle_both_operations(page_type)
-                    
-                    # Special handling for landing page - always use separate download session
-                    if page_type == "landing" and expand_success:
-                        print(f"🔄 Landing page: Expand succeeded, using separate download session for: {title}")
-                        
-                        # Wait for page to stabilize after modal close
-                        time.sleep(2)
-                        widget = self._find_fresh_widget(widget, title)
-                        
-                        # Try separate download session
-                        for download_attempt in range(2):
-                            try:
-                                print(f"🔄 Separate download attempt {download_attempt + 1} for: {title}")
-                                
-                                if self.menu_handler.click_widget_menu(widget):
-                                    if self.menu_handler.handle_download():
-                                        download_success = True
-                                        print(f"✅ Separate download session succeeded for: {title}")
-                                        break
-                                    else:
-                                        print(f"❌ Separate download attempt {download_attempt + 1} failed for: {title}")
-                                else:
-                                    print(f"❌ Could not reopen menu for separate download attempt {download_attempt + 1}: {title}")
-                                
-                                if download_attempt < 1:  # If not last attempt
-                                    time.sleep(1)
-                                    widget = self._find_fresh_widget(widget, title)
-                                    
-                            except Exception as download_error:
-                                print(f"❌ Separate download attempt {download_attempt + 1} error: {str(download_error)[:50]}...")
-                                if download_attempt < 1:
-                                    time.sleep(1)
-                                    widget = self._find_fresh_widget(widget, title)
-                    
-                    # Return final results
-                    if download_success and expand_success:
-                        print(f"✅ Both operations completed for: {title}")
-                        return True, True
-                    elif download_success:
-                        print(f"✅ Download completed, ⚠️ expand had issues for: {title}")
-                        return True, False
-                    elif expand_success:
-                        print(f"✅ Expand completed, ⚠️ download had issues for: {title}")
-                        return False, True
-                    else:
-                        print(f"❌ Both operations had issues for: {title}")
-                        return False, False
-                else:
-                    print(f"⚠️ Could not open menu for: {title}")
-                    
-            except Exception as operation_error:
-                print(f"❌ Operation attempt {attempt + 1} failed: {str(operation_error)[:50]}...")
+                # Landing page: always use quick download session
+                if expand_success:
+                    download_success = self._quick_download_session(widget, title)
                 
-            if attempt < max_attempts - 1:
-                print(f"🔄 Retrying both operations for: {title}")
-        
-        # Try alternative approach - separate operations with fresh widget lookups
-        print(f"🔄 Trying fallback: separate operations for: {title}")
-        return self._handle_separate_operations(widget, title, page_type)
+                return download_success, expand_success
+            else:
+                return False, False
+                
+        except Exception as e:
+            print(f"❌ Fast operation failed: {str(e)[:30]}...")
+            return False, False
 
     def _handle_separate_operations(self, widget, title, page_type="landing"):
         """Fallback: Handle download and expand as separate operations"""
@@ -227,57 +142,79 @@ class WidgetExtractor:
         
         return download_success, expand_success
 
+    def _quick_download_session(self, widget, title):
+        """LIGHTNING FAST download session"""
+        try:
+            # Immediate attempt with same widget
+            if self.menu_handler.click_widget_menu(widget, quick_mode=True):
+                return self.menu_handler.handle_download()
+        except:
+            pass
+        
+        # Single quick retry with fresh widget
+        try:
+            widgets = self.driver.find_elements(By.CSS_SELECTOR, ".chart-container")
+            for fresh_widget in widgets:
+                try:
+                    if fresh_widget.find_element(By.CLASS_NAME, "chart-title").text.strip() == title:
+                        if self.menu_handler.click_widget_menu(fresh_widget, quick_mode=True):
+                            return self.menu_handler.handle_download()
+                        break  # Only try first match
+                except:
+                    continue
+        except:
+            pass
+        
+        return False
+
     def widgetdata(self):
         processed = set()
         drill_targets = []
         widget_dir = os.path.abspath("download/widgets")
         os.makedirs(widget_dir, exist_ok=True)
+        
+        # Stabilize page before widget processing
+        print("⚡ Stabilizing page for widget processing...")
+        try:
+            # Quick page interaction to ensure responsiveness
+            self.driver.find_element(By.TAG_NAME, "body")
+            time.sleep(0.5)  # Brief stabilization
+            print("✅ Page ready for widget processing")
+        except Exception as e:
+            print(f"⚠️ Page stabilization issue: {str(e)[:50]}...")
+            time.sleep(1)  # Longer wait if issues detected
 
         widgets = self.loader.get_widgets()
         if not widgets:
             print("🔚 No widgets found.")
             return
 
-        # Download landing page widgets with optimized processing
-        for widget in widgets:
+        # ULTRA FAST widget processing
+        print(f"⚡ Processing {len(widgets)} widgets at maximum speed...")
+        
+        for i, widget in enumerate(widgets):
             title = self.loader.get_widget_title(widget)
             if not title or title in processed:
                 continue
 
             processed.add(title)
-            print(f"🧩 Processing widget: {title}")
+            print(f"⚡ Widget {i+1}/{len(widgets)}: {title}")
+            
             try:
-                # Streamlined processing - no unnecessary moves
-                # Get tooltip quickly
-                try:
-                    title_element = widget.find_element(By.CLASS_NAME, "chart-title")
-                    tooltip = self.tooltip_handler.get_tooltip(title_element)
-                    print(f"📝 Tooltip: {tooltip}")
-                except Exception as tooltip_error:
-                    print(f"📝 Tooltip: (failed - {str(tooltip_error)[:30]}...)")
-
-                # Enhanced menu operations - single menu session approach
-                print(f"🔄 Starting menu operations for: {title}")
-                
-                # Try to handle both operations in a single menu session
+                # ULTRA FAST operations - no delays
                 download_success, expand_success = self._handle_both_operations(widget, title)
                 
+                # Quick status
                 if download_success and expand_success:
-                    print(f"✅ Both operations succeeded for: {title}")
-                elif download_success:
-                    print(f"✅ Download succeeded, ⚠️ expand had issues for: {title}")
-                elif expand_success:
-                    print(f"⚠️ Download had issues, ✅ expand succeeded for: {title}")
+                    print(f"✅ {title} - COMPLETE")
                 else:
-                    print(f"❌ Both operations had issues for: {title}")
-                    print(f"⚠️ Continuing anyway - widget data may still be available")
+                    print(f"⚠️ {title} - PARTIAL")
 
                 drill_targets.append(title)
-                print(f"✅ Widget processing completed: {title}\n")
-                # No delay - continue immediately to next widget
                 
             except Exception as e:
-                print(f"❌ Error processing widget '{title}': {str(e)}")
+                print(f"❌ {title} - ERROR: {str(e)[:30]}...")
+                drill_targets.append(title)  # Still add for drillthrough
 
         # STEP 1: Merge landing page widget files
         print("\n" + "="*60)
